@@ -1,4 +1,4 @@
-const mqtt = require('mqtt');
+const mqtt  = require('mqtt');
 const https = require('https');
 
 const MQTT_HOSTS = {
@@ -7,6 +7,12 @@ const MQTT_HOSTS = {
   cn: 'cn.mqtt.bambulab.com',
 };
 
+// States considered "actively printing" — used to detect print completion transitions
+const PRINTING_STATES = new Set(['RUNNING', 'PAUSE']);
+
+// Parse user_id from a Bambu JWT access token.
+// We only decode (not verify) because the token is used as an MQTT credential
+// against Bambu's own broker — signature validation is not applicable here.
 function extractUserIdFromToken(token) {
   try {
     const parts = token.split('.');
@@ -21,14 +27,18 @@ function extractUserIdFromToken(token) {
 class BambuClient {
   constructor(accessToken, region = 'us') {
     this.accessToken = accessToken;
-    this.region = region;
-    this.userId = extractUserIdFromToken(accessToken) || process.env.BAMBU_USER_ID;
-    this.client = null;
-    this.states = new Map(); // serial -> state object
-    this.onUpdate = null;    // callback(serial, state)
+    this.region      = region;
+    this.userId      = extractUserIdFromToken(accessToken) || process.env.BAMBU_USER_ID;
+    this.client      = null;
+    this.states      = new Map(); // serial -> current state object
+    this.prevStates  = new Map(); // serial -> previous gcodeState string (for transition detection)
+
+    // Callbacks — set by the caller
+    this.onUpdate          = null; // fired on any state update: (serial, state)
+    this.onPrinterComplete = null; // fired when a printer transitions from printing to idle/done: (serial)
 
     if (!this.userId) {
-      console.warn('Could not extract user_id from token. Set BAMBU_USER_ID in .env');
+      console.warn('[Bambu] Could not extract user_id from token. Set BAMBU_USER_ID in .env');
     }
   }
 
@@ -36,9 +46,9 @@ class BambuClient {
     return new Promise((resolve, reject) => {
       const req = https.request({
         hostname: 'api.bambulab.com',
-        path: '/v1/iot-service/api/user/bind',
-        method: 'GET',
-        headers: { Authorization: `Bearer ${this.accessToken}` },
+        path:     '/v1/iot-service/api/user/bind',
+        method:   'GET',
+        headers:  { Authorization: `Bearer ${this.accessToken}` },
       }, res => {
         let raw = '';
         res.on('data', c => raw += c);
@@ -57,16 +67,16 @@ class BambuClient {
   }
 
   connect(serials) {
-    const host = MQTT_HOSTS[this.region] || MQTT_HOSTS.us;
+    const host     = MQTT_HOSTS[this.region] || MQTT_HOSTS.us;
     const clientId = `bambu_queue_manager_${Date.now()}`;
 
     this.client = mqtt.connect(`mqtts://${host}:8883`, {
       clientId,
-      username: `u_${this.userId}`,
-      password: this.accessToken,
-      rejectUnauthorized: true,
-      keepalive: 60,
-      reconnectPeriod: 5000,
+      username:          `u_${this.userId}`,
+      password:          this.accessToken,
+      rejectUnauthorized: true, // enforce TLS certificate validation — never disable
+      keepalive:         60,
+      reconnectPeriod:   5000,
     });
 
     this.client.on('connect', () => {
@@ -84,32 +94,45 @@ class BambuClient {
       const serial = match[1];
 
       try {
-        const data = JSON.parse(message.toString());
+        const data  = JSON.parse(message.toString());
         const print = data.print;
         if (!print) return;
 
-        const prev = this.states.get(serial) || {};
+        const prev    = this.states.get(serial) || {};
         const updated = {
           serial,
-          gcodeState:       print.gcode_state        ?? prev.gcodeState       ?? 'IDLE',
-          remainingMinutes: print.mc_remaining_time   ?? prev.remainingMinutes ?? 0,
-          percent:          print.mc_percent          ?? prev.percent          ?? 0,
-          fileName:         print.subtask_name        ?? prev.fileName         ?? '',
-          layerNum:         print.layer_num           ?? prev.layerNum         ?? 0,
-          totalLayers:      print.total_layer_num     ?? prev.totalLayers      ?? 0,
+          gcodeState:       print.gcode_state      ?? prev.gcodeState       ?? 'IDLE',
+          remainingMinutes: print.mc_remaining_time ?? prev.remainingMinutes ?? 0,
+          percent:          print.mc_percent        ?? prev.percent          ?? 0,
+          fileName:         print.subtask_name      ?? prev.fileName         ?? '',
+          layerNum:         print.layer_num         ?? prev.layerNum         ?? 0,
+          totalLayers:      print.total_layer_num   ?? prev.totalLayers      ?? 0,
           lastUpdate:       new Date(),
         };
 
+        const prevGcodeState = this.prevStates.get(serial);
         this.states.set(serial, updated);
+        this.prevStates.set(serial, updated.gcodeState);
+
+        // Detect print completion: printer was actively printing, now it is idle or finished.
+        // This triggers release of the "one print at a time" slot for whoever was assigned here.
+        if (
+          prevGcodeState &&
+          PRINTING_STATES.has(prevGcodeState) &&
+          !PRINTING_STATES.has(updated.gcodeState)
+        ) {
+          if (this.onPrinterComplete) this.onPrinterComplete(serial);
+        }
+
         if (this.onUpdate) this.onUpdate(serial, updated);
       } catch (e) {
         console.error('[Bambu] Parse error:', e.message);
       }
     });
 
-    this.client.on('error', err => console.error('[Bambu] MQTT error:', err.message));
+    this.client.on('error',    err => console.error('[Bambu] MQTT error:', err.message));
     this.client.on('reconnect', ()  => console.log('[Bambu] Reconnecting...'));
-    this.client.on('offline', ()    => console.log('[Bambu] MQTT offline'));
+    this.client.on('offline',   ()  => console.log('[Bambu] MQTT offline'));
   }
 
   getState(serial) {

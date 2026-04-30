@@ -1,3 +1,7 @@
 server/node_modules/
 server/.env
 server/queue.json
+server/active_prints.json
+
+# Frontend deployment config — copy config.example.js → config.js and fill in your URL
+config.js
