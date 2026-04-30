@@ -12,6 +12,14 @@ die()     { echo -e "${RED}[setup] ERROR:${NC} $*" >&2; exit 1; }
 [[ $EUID -eq 0 ]] && die "Run this script as your normal user, not as root."
 command -v sudo &>/dev/null || die "sudo is required."
 
+# ─── 0. System prerequisites ─────────────────────────────────────────────────
+for pkg in git curl; do
+  if ! command -v $pkg &>/dev/null; then
+    info "Installing $pkg..."
+    sudo apt-get update -qq && sudo apt-get install -y $pkg >/dev/null
+  fi
+done
+
 REPO_DIR="$(pwd)"
 SERVER_DIR="$REPO_DIR/server"
 
