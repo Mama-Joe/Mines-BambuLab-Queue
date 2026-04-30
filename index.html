@@ -1,0 +1,1111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Labriola InnoHub – 3D Print Queue</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Oswald:wght@400;500;600;700&family=Roboto+Mono:wght@300;400;500;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      /* ── Brand Colors ── */
+      --blaster-blue:  #09396C;   /* Mines dark navy — headers */
+      --earth-blue:    #0272DE;   /* Makerspace primary accent */
+      --pale-blue:     #CFDCE9;   /* Standard background */
+      --blue-grey:     #879EC3;   /* Muted UI elements */
+      --twilight-blue: #21314D;   /* Standard text */
+      --ultra-green:   #80C342;   /* Success / ready */
+      --red-flannel:   #B42024;   /* Error / danger / OOO */
+      --golden-tech:   #F1B91A;   /* Warning / attention */
+      --cool-grey:     #81848A;   /* Disabled / after-close */
+      --burnt-orange:  #CC4628;   /* PETG badge */
+
+      /* ── Semantic aliases ── */
+      --bg:       var(--pale-blue);
+      --card:     #ffffff;
+      --text:     var(--twilight-blue);
+      --muted:    var(--blue-grey);
+      --border:   #b4c8dc;
+      --radius:   14px;
+
+      --status-idle:     var(--ultra-green);
+      --status-printing: var(--earth-blue);
+      --status-done:     var(--ultra-green);
+      --status-ooo:      var(--red-flannel);
+      --status-close:    var(--cool-grey);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: 'Roboto Mono', monospace;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+    }
+
+    /* ── Brand stripe (signature motif from cover) ── */
+    .brand-stripe {
+      height: 5px;
+      background: linear-gradient(
+        to right,
+        var(--red-flannel)  0%   25%,
+        var(--golden-tech)  25%  50%,
+        var(--earth-blue)   50%  75%,
+        var(--ultra-green)  75%  100%
+      );
+    }
+
+    /* ── Header ── */
+    header {
+      background: var(--blaster-blue);
+      color: white;
+      padding: 0 28px;
+      height: 62px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      position: sticky;
+      top: 0;
+      z-index: 100;
+    }
+    .header-left {
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+    }
+    header h1 {
+      font-family: 'Oswald', sans-serif;
+      font-size: 1.25rem;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      line-height: 1;
+    }
+    .header-sub {
+      font-size: 0.65rem;
+      font-weight: 300;
+      opacity: 0.65;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+    }
+    header .right { display: flex; align-items: center; gap: 14px; }
+
+    #liveIndicator {
+      font-size: 0.72rem;
+      font-weight: 400;
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      opacity: 0.8;
+    }
+    #liveDot {
+      width: 8px; height: 8px;
+      border-radius: 50%;
+      background: var(--ultra-green);
+      animation: pulse 2.5s infinite;
+      flex-shrink: 0;
+    }
+    #liveDot.error { background: var(--red-flannel); animation: none; }
+    @keyframes pulse {
+      0%,100% { opacity:1; transform: scale(1); }
+      50%      { opacity:0.4; transform: scale(0.85); }
+    }
+
+    #taBtn {
+      font-family: 'Oswald', sans-serif;
+      font-size: 0.85rem;
+      font-weight: 500;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      background: rgba(255,255,255,0.12);
+      color: white;
+      border: 1.5px solid rgba(255,255,255,0.25);
+      border-radius: 8px;
+      padding: 7px 14px;
+      cursor: pointer;
+      transition: background 0.2s, border-color 0.2s;
+    }
+    #taBtn:hover { background: rgba(255,255,255,0.22); }
+    #taBtn.active {
+      background: var(--red-flannel);
+      border-color: var(--red-flannel);
+    }
+
+    /* ── Layout ── */
+    .layout {
+      display: flex;
+      height: calc(100vh - 67px); /* header + stripe */
+    }
+    .printers-col {
+      flex: 1;
+      overflow-y: auto;
+      padding: 26px 28px;
+    }
+    .queue-col {
+      width: 350px;
+      min-width: 300px;
+      background: var(--card);
+      border-left: 2px solid var(--border);
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* ── Section headings (Oswald) ── */
+    .section-heading {
+      font-family: 'Oswald', sans-serif;
+      font-size: 1.1rem;
+      font-weight: 600;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      color: var(--blaster-blue);
+    }
+    .section-label {
+      font-size: 0.65rem;
+      font-weight: 500;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: var(--muted);
+      margin-bottom: 16px;
+    }
+
+    /* ── Printer grid ── */
+    .printer-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+      gap: 12px;
+    }
+
+    .printer-card {
+      background: var(--card);
+      border: 1.5px solid var(--border);
+      border-radius: var(--radius);
+      padding: 14px 16px;
+      transition: border-color 0.25s, box-shadow 0.25s;
+      position: relative;
+      overflow: hidden;
+    }
+    /* Left accent bar colored by status */
+    .printer-card::before {
+      content: '';
+      position: absolute;
+      left: 0; top: 0; bottom: 0;
+      width: 4px;
+      background: var(--cool-grey);
+      border-radius: 14px 0 0 14px;
+      transition: background 0.25s;
+    }
+    .printer-card.idle::before     { background: var(--ultra-green); }
+    .printer-card.printing::before { background: var(--earth-blue); }
+    .printer-card.done::before     { background: var(--ultra-green); }
+    .printer-card.ooo::before      { background: var(--red-flannel); }
+    .printer-card.close::before    { background: var(--cool-grey); }
+
+    .printer-card.printing {
+      border-color: #93c5fd;
+      box-shadow: 0 2px 12px rgba(2,114,222,0.1);
+    }
+    .printer-card.done {
+      border-color: #a3d977;
+      background: #f7fdf0;
+    }
+    .printer-card.ooo  { border-color: #f5a5a5; background: #fff8f8; opacity: 0.8; }
+    .printer-card.close { opacity: 0.7; }
+
+    .card-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 10px;
+    }
+    .card-title {
+      font-family: 'Oswald', sans-serif;
+      font-weight: 600;
+      font-size: 1rem;
+      color: var(--blaster-blue);
+      letter-spacing: 0.03em;
+    }
+
+    /* ── Material badges ── */
+    .badge {
+      font-family: 'Oswald', sans-serif;
+      font-size: 0.7rem;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 5px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+    }
+    .badge.pla  { background: #dbeeff; color: var(--earth-blue); border: 1px solid #93c5fd; }
+    .badge.petg { background: #fde8e0; color: var(--burnt-orange); border: 1px solid #f5b8a5; }
+    .badge.tpu  { background: #edf7dc; color: #4a7a1e; border: 1px solid #b5da87; }
+
+    /* ── Status line ── */
+    .status-line {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 0.8rem;
+      font-weight: 500;
+    }
+    .status-dot {
+      width: 8px; height: 8px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+    .status-dot.idle     { background: var(--status-idle); }
+    .status-dot.printing { background: var(--status-printing); animation: pulse 2s infinite; }
+    .status-dot.done     { background: var(--status-done); }
+    .status-dot.ooo      { background: var(--status-ooo); }
+    .status-dot.close    { background: var(--status-close); }
+
+    /* ── Progress bar ── */
+    .progress-wrap {
+      background: #e2ecf5;
+      border-radius: 4px;
+      height: 5px;
+      margin-top: 9px;
+      overflow: hidden;
+    }
+    .progress-bar {
+      height: 100%;
+      background: var(--earth-blue);
+      border-radius: 4px;
+      transition: width 1s ease;
+    }
+
+    .card-meta {
+      margin-top: 7px;
+      font-size: 0.72rem;
+      font-weight: 300;
+      color: var(--muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .stale-warn {
+      font-size: 0.68rem;
+      color: var(--golden-tech);
+      font-weight: 500;
+      margin-top: 5px;
+    }
+
+    /* TA override controls */
+    .ta-controls {
+      display: none;
+      gap: 6px;
+      margin-top: 11px;
+    }
+    body.ta-mode .ta-controls { display: flex; }
+    .ta-controls button {
+      flex: 1;
+      font-family: 'Oswald', sans-serif;
+      font-size: 0.72rem;
+      font-weight: 500;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      padding: 5px 0;
+      border: 1.5px solid var(--border);
+      border-radius: 7px;
+      cursor: pointer;
+      background: white;
+      transition: 0.15s;
+    }
+    .ta-controls button.btn-ooo   { color: var(--red-flannel); border-color: #f5a5a5; }
+    .ta-controls button.btn-close { color: var(--cool-grey); border-color: #c0c4cb; }
+    .ta-controls button.btn-active { background: #f7fdf0; color: #4a7a1e; border-color: #a3d977; }
+    .ta-controls button:hover { filter: brightness(0.94); }
+
+    /* ── Queue panel ── */
+    .queue-header {
+      padding: 22px 22px 16px;
+      border-bottom: 2px solid var(--border);
+      flex-shrink: 0;
+    }
+    .queue-header .section-heading { margin-bottom: 14px; }
+
+    /* My status banner */
+    #myStatusBanner {
+      display: none;
+      background: linear-gradient(135deg, #dbeeff 0%, #edf5ff 100%);
+      border: 1.5px solid #93c5fd;
+      border-radius: 10px;
+      padding: 13px 15px;
+      margin-bottom: 14px;
+    }
+    #myStatusBanner .banner-pos {
+      font-family: 'Oswald', sans-serif;
+      font-size: 0.95rem;
+      font-weight: 600;
+      color: var(--blaster-blue);
+      letter-spacing: 0.03em;
+    }
+    #myStatusBanner .banner-detail {
+      font-size: 0.75rem;
+      color: var(--muted);
+      margin-top: 4px;
+      font-weight: 400;
+    }
+    #leaveBtn {
+      margin-top: 10px;
+      font-family: 'Oswald', sans-serif;
+      font-size: 0.75rem;
+      font-weight: 500;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      padding: 5px 12px;
+      border: 1.5px solid var(--red-flannel);
+      border-radius: 7px;
+      background: white;
+      color: var(--red-flannel);
+      cursor: pointer;
+      transition: 0.15s;
+    }
+    #leaveBtn:hover { background: #fff0f0; }
+
+    /* Join button */
+    #joinBtn {
+      width: 100%;
+      font-family: 'Oswald', sans-serif;
+      font-size: 1rem;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      padding: 11px;
+      background: var(--earth-blue);
+      color: white;
+      border: none;
+      border-radius: 10px;
+      cursor: pointer;
+      transition: background 0.2s, transform 0.1s;
+    }
+    #joinBtn:hover   { background: #0262c4; }
+    #joinBtn:active  { transform: scale(0.98); }
+    #joinBtn:disabled {
+      background: var(--blue-grey);
+      cursor: default;
+      transform: none;
+    }
+
+    /* Queue list */
+    .queue-list { flex: 1; overflow-y: auto; padding: 4px 22px 22px; }
+
+    .queue-empty {
+      text-align: center;
+      color: var(--muted);
+      font-size: 0.8rem;
+      font-weight: 300;
+      padding: 44px 0;
+      font-style: italic;
+    }
+
+    .queue-item {
+      padding: 13px 0;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      gap: 11px;
+      align-items: flex-start;
+    }
+    .queue-pos {
+      font-family: 'Oswald', sans-serif;
+      font-weight: 700;
+      font-size: 0.85rem;
+      background: var(--blaster-blue);
+      color: white;
+      border-radius: 8px;
+      width: 28px;
+      height: 28px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      margin-top: 1px;
+    }
+    .queue-pos.mine { background: var(--earth-blue); }
+
+    .queue-info { flex: 1; min-width: 0; }
+    .queue-name {
+      font-family: 'Oswald', sans-serif;
+      font-weight: 500;
+      font-size: 0.95rem;
+      letter-spacing: 0.02em;
+      color: var(--twilight-blue);
+    }
+    .queue-name.mine { color: var(--earth-blue); }
+    .queue-sub {
+      font-size: 0.72rem;
+      font-weight: 300;
+      color: var(--muted);
+      margin-top: 4px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .ta-remove-btn {
+      font-family: 'Oswald', sans-serif;
+      font-size: 0.7rem;
+      font-weight: 500;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      padding: 4px 9px;
+      border: 1.5px solid var(--red-flannel);
+      border-radius: 7px;
+      background: white;
+      color: var(--red-flannel);
+      cursor: pointer;
+      display: none;
+      flex-shrink: 0;
+      transition: 0.15s;
+    }
+    .ta-remove-btn:hover { background: #fff0f0; }
+    body.ta-mode .ta-remove-btn { display: block; }
+
+    /* ── Modals ── */
+    .overlay {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(9,57,108,0.45);
+      z-index: 200;
+      align-items: center;
+      justify-content: center;
+      backdrop-filter: blur(2px);
+    }
+    .overlay.open { display: flex; }
+
+    .modal {
+      background: white;
+      border-radius: 16px;
+      padding: 30px;
+      width: 100%;
+      max-width: 420px;
+      box-shadow: 0 24px 64px rgba(9,57,108,0.22);
+    }
+    .modal-stripe {
+      height: 4px;
+      border-radius: 16px 16px 0 0;
+      background: linear-gradient(
+        to right,
+        var(--red-flannel) 0% 25%,
+        var(--golden-tech) 25% 50%,
+        var(--earth-blue)  50% 75%,
+        var(--ultra-green) 75% 100%
+      );
+      margin: -30px -30px 24px;
+      border-radius: 16px 16px 0 0;
+    }
+    .modal h3 {
+      font-family: 'Oswald', sans-serif;
+      font-size: 1.2rem;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--blaster-blue);
+      margin-bottom: 20px;
+    }
+
+    .form-field { margin-bottom: 15px; }
+    .form-field label {
+      display: block;
+      font-size: 0.68rem;
+      font-weight: 500;
+      color: var(--muted);
+      margin-bottom: 6px;
+      text-transform: uppercase;
+      letter-spacing: 0.1em;
+    }
+    .form-field input,
+    .form-field select {
+      width: 100%;
+      padding: 10px 13px;
+      border: 1.5px solid var(--border);
+      border-radius: 9px;
+      font-family: 'Roboto Mono', monospace;
+      font-size: 0.88rem;
+      color: var(--text);
+      outline: none;
+      transition: border-color 0.2s, box-shadow 0.2s;
+      background: white;
+    }
+    .form-field input:focus,
+    .form-field select:focus {
+      border-color: var(--earth-blue);
+      box-shadow: 0 0 0 3px rgba(2,114,222,0.12);
+    }
+
+    .modal-actions { display: flex; gap: 10px; margin-top: 22px; }
+    .btn-primary {
+      flex: 1;
+      font-family: 'Oswald', sans-serif;
+      font-size: 0.95rem;
+      font-weight: 600;
+      letter-spacing: 0.07em;
+      text-transform: uppercase;
+      padding: 11px;
+      background: var(--earth-blue);
+      color: white;
+      border: none;
+      border-radius: 9px;
+      cursor: pointer;
+      transition: background 0.2s;
+    }
+    .btn-primary:hover    { background: #0262c4; }
+    .btn-primary:disabled { background: var(--blue-grey); cursor: default; }
+
+    .btn-cancel {
+      font-family: 'Oswald', sans-serif;
+      font-size: 0.88rem;
+      font-weight: 500;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      padding: 11px 18px;
+      background: white;
+      border: 1.5px solid var(--border);
+      border-radius: 9px;
+      color: var(--muted);
+      cursor: pointer;
+      transition: background 0.15s;
+    }
+    .btn-cancel:hover { background: #f5f8fc; }
+
+    .alert {
+      border-radius: 8px;
+      font-size: 0.78rem;
+      font-weight: 400;
+      padding: 9px 13px;
+      margin-top: 13px;
+      display: none;
+    }
+    .alert.show { display: block; }
+    .alert.error {
+      background: #fff0f0;
+      border: 1px solid #f5a5a5;
+      color: var(--red-flannel);
+    }
+    .alert.success {
+      background: #f7fdf0;
+      border: 1px solid #a3d977;
+      color: #3a6618;
+    }
+
+    /* ── Toast ── */
+    #toast {
+      position: fixed;
+      bottom: 24px;
+      left: 50%;
+      transform: translateX(-50%) translateY(80px);
+      background: var(--blaster-blue);
+      color: white;
+      padding: 10px 22px;
+      border-radius: 9px;
+      font-size: 0.82rem;
+      font-weight: 400;
+      z-index: 500;
+      transition: transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
+      pointer-events: none;
+      white-space: nowrap;
+    }
+    #toast.show { transform: translateX(-50%) translateY(0); }
+
+    /* ── Responsive ── */
+    @media (max-width: 720px) {
+      .layout { flex-direction: column; height: auto; }
+      .queue-col { width: 100%; border-left: none; border-top: 2px solid var(--border); }
+      .printers-col { padding: 18px; }
+    }
+  </style>
+</head>
+<body>
+
+<!-- Brand stripe at very top -->
+<div class="brand-stripe"></div>
+
+<header>
+  <div class="header-left">
+    <h1>Labriola InnoHub</h1>
+    <span class="header-sub">3D Print Queue &mdash; Makerspace</span>
+  </div>
+  <div class="right">
+    <div id="liveIndicator">
+      <div id="liveDot"></div>
+      <span id="liveText">Connecting...</span>
+    </div>
+    <button id="taBtn" onclick="openTALogin()">&#128274; TA Login</button>
+  </div>
+</header>
+
+<div class="layout">
+
+  <!-- ── Printers ── -->
+  <div class="printers-col">
+    <p class="section-label">Live Printer Status</p>
+    <div class="printer-grid" id="printerGrid"></div>
+  </div>
+
+  <!-- ── Queue ── -->
+  <div class="queue-col">
+    <div class="queue-header">
+      <div class="section-heading">Maker Queue</div>
+
+      <div id="myStatusBanner" style="margin-top:14px;">
+        <div class="banner-pos" id="bannerName"></div>
+        <div class="banner-detail" id="bannerDetail"></div>
+        <button id="leaveBtn" onclick="confirmLeave()">Leave Queue</button>
+      </div>
+
+      <div style="margin-top:14px;">
+        <button id="joinBtn" onclick="openJoinModal()">+ Join the Queue</button>
+      </div>
+    </div>
+
+    <div class="queue-list" id="queueList"></div>
+  </div>
+</div>
+
+<!-- ── TA Login modal ── -->
+<div class="overlay" id="taOverlay">
+  <div class="modal">
+    <div class="modal-stripe"></div>
+    <h3>TA Access</h3>
+    <div class="form-field">
+      <label>Password</label>
+      <input type="password" id="taPwInput" placeholder="Enter TA password"
+             onkeydown="if(event.key==='Enter') submitTALogin()" />
+    </div>
+    <div class="alert error" id="taError">Incorrect password. Try again.</div>
+    <div class="modal-actions">
+      <button class="btn-cancel" onclick="closeTAOverlay()">Cancel</button>
+      <button class="btn-primary" onclick="submitTALogin()">Unlock</button>
+    </div>
+  </div>
+</div>
+
+<!-- ── Join Queue modal ── -->
+<div class="overlay" id="joinOverlay">
+  <div class="modal">
+    <div class="modal-stripe"></div>
+    <h3>Join the Queue</h3>
+    <div class="form-field">
+      <label>Your Name</label>
+      <input type="text" id="jName" placeholder="First Last" maxlength="80" />
+    </div>
+    <div class="form-field">
+      <label>Email</label>
+      <input type="email" id="jEmail" placeholder="you@mines.edu" maxlength="120" />
+    </div>
+    <div class="form-field">
+      <label>Material</label>
+      <select id="jMaterial">
+        <option value="">-- Select material --</option>
+        <option value="PLA">PLA</option>
+        <option value="PETG">PETG</option>
+        <option value="TPU">TPU</option>
+      </select>
+    </div>
+    <div class="alert error"   id="joinError"></div>
+    <div class="alert success" id="joinSuccess"></div>
+    <div class="modal-actions" id="joinActions">
+      <button class="btn-cancel" onclick="closeJoinModal()">Cancel</button>
+      <button class="btn-primary" id="joinSubmitBtn" onclick="submitJoin()">Join Queue</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<script>
+  // ── CONFIG ────────────────────────────────────────────────────────────────────
+  const API_URL = 'https://YOUR_CLOUDFLARE_TUNNEL_URL';
+  const REFRESH_MS = 30_000;
+
+  // ── STATE ─────────────────────────────────────────────────────────────────────
+  let printers      = [];
+  let queueData     = [];
+  let myQueueStatus = null;
+  let isTAMode      = false;
+  let taPassword    = sessionStorage.getItem('taPassword') || '';
+  let lastUpdate    = null;
+
+  const myToken = () => localStorage.getItem('queueToken');
+  const myName  = () => localStorage.getItem('queueName');
+
+  // ── INIT ──────────────────────────────────────────────────────────────────────
+  window.addEventListener('DOMContentLoaded', async () => {
+    const params     = new URLSearchParams(location.search);
+    const leaveToken = params.get('leave');
+    if (leaveToken) {
+      history.replaceState({}, '', location.pathname);
+      if (leaveToken === myToken()) {
+        await doLeave(leaveToken, true);
+      } else if (confirm('Do you want to leave the 3D print queue?')) {
+        await doLeave(leaveToken, false);
+      }
+    }
+
+    if (taPassword) {
+      isTAMode = true;
+      document.body.classList.add('ta-mode');
+      document.getElementById('taBtn').textContent = '🔓 TA Mode';
+      document.getElementById('taBtn').classList.add('active');
+    }
+
+    await refresh();
+    setInterval(refresh, REFRESH_MS);
+  });
+
+  // ── DATA ──────────────────────────────────────────────────────────────────────
+  async function refresh() {
+    try {
+      const [p, q] = await Promise.all([
+        apiFetch('/api/printers'),
+        apiFetch('/api/queue'),
+      ]);
+      printers  = p;
+      queueData = q;
+      lastUpdate = new Date();
+      setLive(true);
+    } catch {
+      setLive(false);
+    }
+
+    if (myToken()) {
+      try {
+        const s = await apiFetch(`/api/queue/status/${myToken()}`);
+        myQueueStatus = s.inQueue ? s : null;
+        if (!s.inQueue) {
+          localStorage.removeItem('queueToken');
+          localStorage.removeItem('queueName');
+          myQueueStatus = null;
+        }
+      } catch {
+        myQueueStatus = null;
+      }
+    } else {
+      myQueueStatus = null;
+    }
+
+    renderAll();
+  }
+
+  async function apiFetch(path, opts = {}) {
+    const res = await fetch(API_URL + path, opts);
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      throw new Error(body.error || `HTTP ${res.status}`);
+    }
+    return res.json();
+  }
+
+  function setLive(ok) {
+    const dot  = document.getElementById('liveDot');
+    const text = document.getElementById('liveText');
+    dot.className = ok ? '' : 'error';
+    text.textContent = ok
+      ? (lastUpdate ? 'Live · ' + lastUpdate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Live')
+      : 'Connection error';
+  }
+
+  // ── RENDER ────────────────────────────────────────────────────────────────────
+  function renderAll() {
+    renderPrinters();
+    renderQueue();
+    renderMyBanner();
+  }
+
+  function renderPrinters() {
+    const grid = document.getElementById('printerGrid');
+    grid.innerHTML = '';
+    printers.forEach(p => grid.appendChild(printerCard(p)));
+  }
+
+  function printerCard(p) {
+    const div = document.createElement('div');
+    div.className = `printer-card ${p.status}`;
+
+    let statusLabel, dotClass;
+    switch (p.status) {
+      case 'printing': statusLabel = `Printing &mdash; ${p.remainingMinutes}m left`; dotClass = 'printing'; break;
+      case 'idle':     statusLabel = 'Ready';                                         dotClass = 'idle';     break;
+      case 'done':     statusLabel = 'Done &mdash; Ready for next';                   dotClass = 'done';     break;
+      case 'ooo':      statusLabel = 'Out of Order';                                  dotClass = 'ooo';      break;
+      case 'close':    statusLabel = 'Done after close';                              dotClass = 'close';    break;
+      default:         statusLabel = 'Unknown';                                        dotClass = 'close';
+    }
+
+    const progressBar = p.status === 'printing'
+      ? `<div class="progress-wrap"><div class="progress-bar" style="width:${p.percent}%"></div></div>`
+      : '';
+
+    const eta = p.status === 'printing' && p.estimatedDone
+      ? `<div class="card-meta">&#128337; Done at ${fmt(p.estimatedDone)}</div>`
+      : '';
+
+    const fileName = p.fileName
+      ? `<div class="card-meta" title="${esc(p.fileName)}">&#128196; ${esc(p.fileName)}</div>`
+      : '';
+
+    const staleWarn = p.stale && p.status !== 'ooo' && p.status !== 'close'
+      ? `<div class="stale-warn">&#9888; Data may be stale</div>`
+      : '';
+
+    const override = p.status === 'ooo' ? 'ooo' : p.status === 'close' ? 'close' : 'active';
+
+    div.innerHTML = `
+      <div class="card-header">
+        <span class="card-title">#${p.id}</span>
+        <span class="badge ${p.material.toLowerCase()}">${p.material}</span>
+      </div>
+      <div class="status-line">
+        <div class="status-dot ${dotClass}"></div>
+        <span>${statusLabel}</span>
+      </div>
+      ${progressBar}
+      ${eta}
+      ${fileName}
+      ${staleWarn}
+      <div class="ta-controls">
+        ${override !== 'ooo'    ? `<button class="btn-ooo"    onclick="setPrinterStatus(${p.id},'ooo')">OOO</button>`       : ''}
+        ${override !== 'close'  ? `<button class="btn-close"  onclick="setPrinterStatus(${p.id},'close')">After Close</button>` : ''}
+        ${override !== 'active' ? `<button class="btn-active" onclick="setPrinterStatus(${p.id},'active')">Restore</button>` : ''}
+      </div>
+    `;
+    return div;
+  }
+
+  function renderQueue() {
+    const list = document.getElementById('queueList');
+    list.innerHTML = '';
+
+    if (queueData.length === 0) {
+      list.innerHTML = '<div class="queue-empty">No Makers in queue &mdash; all printers are free!</div>';
+      return;
+    }
+
+    queueData.forEach(item => {
+      const isMe = myQueueStatus && myQueueStatus.position === item.position;
+      const div  = document.createElement('div');
+      div.className = 'queue-item';
+
+      const startStr = item.estimatedStart
+        ? `Start ~${fmt(item.estimatedStart)}`
+        : 'Calculating...';
+      const printerStr = item.assignedPrinter ? ` · Printer #${item.assignedPrinter}` : '';
+
+      div.innerHTML = `
+        <div class="queue-pos ${isMe ? 'mine' : ''}">${item.position}</div>
+        <div class="queue-info">
+          <div class="queue-name ${isMe ? 'mine' : ''}">${esc(item.name)}${isMe ? ' &mdash; You' : ''}</div>
+          <div class="queue-sub">
+            <span class="badge ${item.material.toLowerCase()}">${item.material}</span>
+            ${startStr}${printerStr}
+          </div>
+        </div>
+        <button class="ta-remove-btn" onclick="taRemoveQueue('${item.id}','${esc(item.name)}')">Remove</button>
+      `;
+      list.appendChild(div);
+    });
+  }
+
+  function renderMyBanner() {
+    const banner  = document.getElementById('myStatusBanner');
+    const joinBtn = document.getElementById('joinBtn');
+
+    if (myQueueStatus) {
+      banner.style.display = 'block';
+      joinBtn.disabled     = true;
+      joinBtn.textContent  = "You're already in the queue";
+
+      document.getElementById('bannerName').textContent =
+        `You're #${myQueueStatus.position} in line (${myQueueStatus.material})`;
+
+      const detail = myQueueStatus.estimatedStart
+        ? `Est. start: ${fmt(myQueueStatus.estimatedStart)}` +
+          (myQueueStatus.assignedPrinter ? ` · Printer #${myQueueStatus.assignedPrinter}` : '')
+        : 'Calculating your estimated start...';
+      document.getElementById('bannerDetail').textContent = detail;
+    } else {
+      banner.style.display = 'none';
+      joinBtn.disabled     = false;
+      joinBtn.textContent  = '+ Join the Queue';
+    }
+  }
+
+  // ── JOIN ──────────────────────────────────────────────────────────────────────
+  function openJoinModal() {
+    if (myToken()) return;
+    document.getElementById('joinOverlay').classList.add('open');
+    document.getElementById('jName').focus();
+    document.getElementById('joinError').classList.remove('show');
+    document.getElementById('joinSuccess').classList.remove('show');
+    document.getElementById('joinActions').style.display = 'flex';
+    document.getElementById('joinSubmitBtn').disabled    = false;
+    document.getElementById('joinSubmitBtn').textContent = 'Join Queue';
+  }
+
+  function closeJoinModal() {
+    document.getElementById('joinOverlay').classList.remove('open');
+  }
+
+  async function submitJoin() {
+    const name     = document.getElementById('jName').value.trim();
+    const email    = document.getElementById('jEmail').value.trim();
+    const material = document.getElementById('jMaterial').value;
+    const errEl    = document.getElementById('joinError');
+
+    errEl.classList.remove('show');
+
+    if (!name || !email || !material) {
+      errEl.textContent = 'Please fill in all fields.';
+      errEl.classList.add('show');
+      return;
+    }
+
+    const btn = document.getElementById('joinSubmitBtn');
+    btn.disabled    = true;
+    btn.textContent = 'Joining...';
+
+    try {
+      const data = await apiFetch('/api/queue/join', {
+        method:  'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body:    JSON.stringify({ name, email, material }),
+      });
+
+      localStorage.setItem('queueToken', data.token);
+      localStorage.setItem('queueName',  name);
+
+      document.getElementById('joinSuccess').textContent =
+        `You're in at position #${data.position || '?'}! Check your email for confirmation.`;
+      document.getElementById('joinSuccess').classList.add('show');
+      document.getElementById('joinActions').style.display = 'none';
+
+      await refresh();
+      setTimeout(closeJoinModal, 2800);
+    } catch (e) {
+      errEl.textContent = e.message || 'Something went wrong. Please try again.';
+      errEl.classList.add('show');
+      btn.disabled    = false;
+      btn.textContent = 'Join Queue';
+    }
+  }
+
+  // ── LEAVE ─────────────────────────────────────────────────────────────────────
+  function confirmLeave() {
+    if (confirm('Are you sure you want to leave the queue? Your spot will be released.')) {
+      doLeave(myToken(), true);
+    }
+  }
+
+  async function doLeave(token, isMe) {
+    try {
+      await apiFetch(`/api/queue/leave/${token}`, { method: 'DELETE' });
+      if (isMe) {
+        localStorage.removeItem('queueToken');
+        localStorage.removeItem('queueName');
+        myQueueStatus = null;
+      }
+      showToast('You have left the queue.');
+      await refresh();
+    } catch (e) {
+      showToast('Could not leave queue: ' + (e.message || 'unknown error'));
+    }
+  }
+
+  // ── TA ────────────────────────────────────────────────────────────────────────
+  function openTALogin() {
+    if (isTAMode) { exitTAMode(); return; }
+    document.getElementById('taError').classList.remove('show');
+    document.getElementById('taPwInput').value = '';
+    document.getElementById('taOverlay').classList.add('open');
+    setTimeout(() => document.getElementById('taPwInput').focus(), 60);
+  }
+
+  function closeTAOverlay() {
+    document.getElementById('taOverlay').classList.remove('open');
+  }
+
+  async function submitTALogin() {
+    const pw = document.getElementById('taPwInput').value;
+    if (!pw) return;
+    try {
+      await apiFetch('/api/ta/queue', { headers: { 'X-TA-Password': pw } });
+      taPassword = pw;
+      sessionStorage.setItem('taPassword', pw);
+      isTAMode = true;
+      document.body.classList.add('ta-mode');
+      document.getElementById('taBtn').textContent = '🔓 TA Mode';
+      document.getElementById('taBtn').classList.add('active');
+      closeTAOverlay();
+      renderAll();
+    } catch {
+      document.getElementById('taError').classList.add('show');
+    }
+  }
+
+  function exitTAMode() {
+    isTAMode = false;
+    taPassword = '';
+    sessionStorage.removeItem('taPassword');
+    document.body.classList.remove('ta-mode');
+    document.getElementById('taBtn').textContent = '🔒 TA Login';
+    document.getElementById('taBtn').classList.remove('active');
+    renderAll();
+  }
+
+  async function setPrinterStatus(id, status) {
+    try {
+      await apiFetch(`/api/ta/printer/${id}/override`, {
+        method:  'POST',
+        headers: { 'Content-Type': 'application/json', 'X-TA-Password': taPassword },
+        body:    JSON.stringify({ status }),
+      });
+      showToast(`Printer #${id} → ${status}`);
+      await refresh();
+    } catch (e) {
+      showToast('Error: ' + (e.message || 'could not update printer'));
+    }
+  }
+
+  async function taRemoveQueue(id, name) {
+    if (!confirm(`Remove ${name} from the queue?`)) return;
+    try {
+      await apiFetch(`/api/ta/queue/${id}`, {
+        method:  'DELETE',
+        headers: { 'X-TA-Password': taPassword },
+      });
+      showToast(`${name} removed from queue.`);
+      await refresh();
+    } catch (e) {
+      showToast('Error: ' + (e.message || 'could not remove'));
+    }
+  }
+
+  // ── UTILS ─────────────────────────────────────────────────────────────────────
+  function fmt(d) {
+    return new Date(d).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  }
+
+  function esc(s) {
+    return String(s ?? '')
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+
+  let toastTimer;
+  function showToast(msg) {
+    const el = document.getElementById('toast');
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove('show'), 3200);
+  }
+
+  document.getElementById('taOverlay').addEventListener('click',   e => { if (e.target === e.currentTarget) closeTAOverlay(); });
+  document.getElementById('joinOverlay').addEventListener('click', e => { if (e.target === e.currentTarget) closeJoinModal(); });
+</script>
+</body>
+</html>
